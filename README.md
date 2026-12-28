@@ -14,7 +14,7 @@ PathGuard é um aplicativo WPF para Windows que captura, compara e restaura vari
 ## Requisitos
 
 - Windows 10 ou posterior
-- .NET 8 Desktop Runtime
+- .NET 10 Desktop Runtime
 - Visual Studio 2022/2026 com carga de trabalho de desenvolvimento para desktop .NET
 
 ## Executar
