@@ -61,15 +61,19 @@ public partial class MainWindow : Window
 
     private async void RestoreButton_Click(object sender, RoutedEventArgs e)
     {
-        if (SnapshotsList.SelectedItem is not EnvironmentSnapshot snapshot)
+        if (SnapshotsList.SelectedItem is not EnvironmentSnapshot snapshot ||
+            VariablesGrid.SelectedItems.Count == 0)
         {
-            MessageBox.Show(this, "Selecione um snapshot para restaurar.", "PathGuard", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
+        var selectedVariables = VariablesGrid.SelectedItems
+            .Cast<EnvironmentVariableEntry>()
+            .ToArray();
+        var variableNames = string.Join(Environment.NewLine, selectedVariables.Select(v => v.Name));
         var answer = MessageBox.Show(
             this,
-            $"Restaurar as variáveis de ambiente do {snapshot.Scope} para o estado de {snapshot.CapturedAtUtc.LocalDateTime:dd/MM/yyyy HH:mm:ss}?\n\nO Windows pode precisar ser reiniciado ou as aplicações abertas precisam ser reiniciadas.",
+            $"Restaurar {selectedVariables.Length} variável(is) do ambiente {snapshot.Scope} a partir do snapshot de {snapshot.CapturedAtUtc.LocalDateTime:dd/MM/yyyy HH:mm:ss}?\n\n{variableNames}\n\nAs demais variáveis não serão alteradas. Aplicações abertas podem precisar ser reiniciadas.",
             "Confirmar restauração",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning);
@@ -82,8 +86,9 @@ public partial class MainWindow : Window
         RestoreButton.IsEnabled = false;
         try
         {
-            await Task.Run(() => _registry.Restore(snapshot.Scope, snapshot.Variables));
-            StatusText.Text = "Snapshot restaurado com sucesso.";
+            await Task.Run(() => _registry.RestoreSelected(snapshot.Scope, selectedVariables));
+            VariablesGrid.UnselectAll();
+            StatusText.Text = "Variáveis selecionadas restauradas. As demais variáveis não foram alteradas.";
         }
         catch (Exception ex)
         {
@@ -92,8 +97,13 @@ public partial class MainWindow : Window
         }
         finally
         {
-            RestoreButton.IsEnabled = true;
+            RestoreButton.IsEnabled = VariablesGrid.SelectedItems.Count > 0;
         }
+    }
+
+    private void VariablesGrid_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        RestoreButton.IsEnabled = VariablesGrid.SelectedItems.Count > 0;
     }
 
     private async void ScopeCombo_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
@@ -111,7 +121,9 @@ public partial class MainWindow : Window
             return;
         }
 
+        VariablesGrid.UnselectAll();
         VariablesGrid.ItemsSource = snapshot.Variables;
+        RestoreButton.IsEnabled = false;
 
         var previous = await _store.GetPreviousSnapshotAsync(snapshot.Scope, snapshot.Id);
         var diff = SnapshotComparator.Compare(previous, snapshot);
@@ -132,6 +144,7 @@ public partial class MainWindow : Window
         else
         {
             VariablesGrid.ItemsSource = null;
+            RestoreButton.IsEnabled = false;
             DiffText.Text = "Nenhum snapshot ainda.";
         }
     }

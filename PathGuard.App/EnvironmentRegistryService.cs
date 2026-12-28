@@ -45,8 +45,14 @@ public sealed class EnvironmentRegistryService
             .ToArray();
     }
 
-    public void Restore(EnvironmentScope scope, IReadOnlyCollection<EnvironmentVariableEntry> desiredVariables)
+    public void RestoreSelected(EnvironmentScope scope, IReadOnlyCollection<EnvironmentVariableEntry> selectedVariables)
     {
+        ArgumentNullException.ThrowIfNull(selectedVariables);
+        if (selectedVariables.Count == 0)
+        {
+            throw new ArgumentException("Selecione ao menos uma variável para restaurar.", nameof(selectedVariables));
+        }
+
         using var key = scope == EnvironmentScope.User
             ? Registry.CurrentUser.OpenSubKey(UserEnvironmentPath, writable: true)
             : Registry.LocalMachine.OpenSubKey(MachineEnvironmentPath, writable: true);
@@ -56,19 +62,7 @@ public sealed class EnvironmentRegistryService
             throw new InvalidOperationException("Não foi possível abrir a chave para restauração. Para variáveis da máquina, execute o PathGuard como administrador.");
         }
 
-        var desiredNames = new HashSet<string>(
-            desiredVariables.Select(v => v.Name),
-            StringComparer.OrdinalIgnoreCase);
-
-        foreach (var name in key.GetValueNames())
-        {
-            if (!desiredNames.Contains(name))
-            {
-                key.DeleteValue(name, throwOnMissingValue: false);
-            }
-        }
-
-        foreach (var variable in desiredVariables)
+        foreach (var variable in selectedVariables)
         {
             var kind = variable.ValueKind switch
             {

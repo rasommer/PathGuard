@@ -16,7 +16,7 @@
                 <ComboBoxItem Content="Máquina" Tag="Machine"/>
             </ComboBox>
             <Button x:Name="CaptureButton" Content="Capturar agora" Margin="8,0,0,0" Padding="12,5" Click="CaptureButton_Click"/>
-            <Button x:Name="RestoreButton" Content="Restaurar selecionado" Margin="8,0,0,0" Padding="12,5" Click="RestoreButton_Click"/>
+            <Button x:Name="RestoreButton" Content="Restaurar selecionadas" Margin="8,0,0,0" Padding="12,5" Click="RestoreButton_Click" IsEnabled="False"/>
         </StackPanel>
 
         <Grid Grid.Row="1">
@@ -45,7 +45,9 @@
                     </ScrollViewer>
                 </TabItem>
                 <TabItem Header="Variáveis">
-                    <DataGrid x:Name="VariablesGrid" AutoGenerateColumns="False" IsReadOnly="True">
+                    <DataGrid x:Name="VariablesGrid" AutoGenerateColumns="False" IsReadOnly="True"
+                              SelectionMode="Extended" SelectionUnit="FullRow"
+                              SelectionChanged="VariablesGrid_SelectionChanged">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Nome" Binding="{Binding Name}" Width="180"/>
                             <DataGridTextColumn Header="Tipo" Binding="{Binding ValueKind}" Width="120"/>
