@@ -6,13 +6,17 @@ namespace PathGuard.Core.Storage;
 
 public sealed class SqliteHistoryStore
 {
+    private const string ValueProtectionMetadataKey = "value-protection";
+    private const string ValueProtectionVersion = "v1";
     private readonly string _connectionString;
+    private readonly IValueProtector _valueProtector;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
 
     public string DatabasePath { get; }
 
-    public SqliteHistoryStore(string? databasePath = null)
+    public SqliteHistoryStore(IValueProtector valueProtector, string? databasePath = null)
     {
+        _valueProtector = valueProtector ?? throw new ArgumentNullException(nameof(valueProtector));
         DatabasePath = databasePath ?? GetDefaultDatabasePath();
         var dir = Path.GetDirectoryName(DatabasePath);
         if (!string.IsNullOrEmpty(dir))
@@ -44,6 +48,7 @@ public sealed class SqliteHistoryStore
             PRAGMA synchronous = FULL;
             PRAGMA busy_timeout = 5000;
             PRAGMA foreign_keys = ON;
+            PRAGMA secure_delete = ON;
             """;
         await pragma.ExecuteNonQueryAsync(ct);
 
@@ -78,14 +83,104 @@ public sealed class SqliteHistoryStore
                     PRIMARY KEY (SnapshotId, Name),
                     FOREIGN KEY (SnapshotId) REFERENCES Snapshots(Id) ON DELETE CASCADE
                 );
+
+                CREATE TABLE IF NOT EXISTS StoreMetadata (
+                    Key TEXT PRIMARY KEY,
+                    Value TEXT NOT NULL
+                );
                 """;
             await cmd.ExecuteNonQueryAsync(ct);
+            await ProtectLegacyDataAsync(conn, ct);
         }
         finally
         {
             _writeLock.Release();
         }
     }
+
+    private async Task ProtectLegacyDataAsync(SqliteConnection conn, CancellationToken ct)
+    {
+        using (var metadata = conn.CreateCommand())
+        {
+            metadata.CommandText = "SELECT Value FROM StoreMetadata WHERE Key = $key;";
+            metadata.Parameters.AddWithValue("$key", ValueProtectionMetadataKey);
+            var version = await metadata.ExecuteScalarAsync(ct);
+            if (string.Equals(version as string, ValueProtectionVersion, StringComparison.Ordinal))
+            {
+                return;
+            }
+        }
+
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+        var legacyHashes = new List<(long Id, string Value)>();
+        using (var query = conn.CreateCommand())
+        {
+            query.Transaction = tx;
+            query.CommandText = "SELECT Id, ContentHash FROM Snapshots;";
+            await using var reader = await query.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                var value = reader.GetString(1);
+                if (!_valueProtector.IsProtected(value))
+                {
+                    legacyHashes.Add((reader.GetInt64(0), value));
+                }
+            }
+        }
+
+        foreach (var (id, value) in legacyHashes)
+        {
+            using var update = conn.CreateCommand();
+            update.Transaction = tx;
+            update.CommandText = "UPDATE Snapshots SET ContentHash = $protected WHERE Id = $id AND ContentHash = $plain;";
+            update.Parameters.AddWithValue("$protected", _valueProtector.Protect(value));
+            update.Parameters.AddWithValue("$id", id);
+            update.Parameters.AddWithValue("$plain", value);
+            await update.ExecuteNonQueryAsync(ct);
+        }
+
+        var legacyVariables = new List<(long SnapshotId, string Name, string Value)>();
+        using (var query = conn.CreateCommand())
+        {
+            query.Transaction = tx;
+            query.CommandText = "SELECT SnapshotId, Name, RawValue FROM SnapshotVariables;";
+            await using var reader = await query.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                var value = reader.GetString(2);
+                if (!_valueProtector.IsProtected(value))
+                {
+                    legacyVariables.Add((reader.GetInt64(0), reader.GetString(1), value));
+                }
+            }
+        }
+
+        foreach (var (snapshotId, name, value) in legacyVariables)
+        {
+            using var update = conn.CreateCommand();
+            update.Transaction = tx;
+            update.CommandText = "UPDATE SnapshotVariables SET RawValue = $protected WHERE SnapshotId = $snapshotId AND Name = $name AND RawValue = $plain;";
+            update.Parameters.AddWithValue("$protected", _valueProtector.Protect(value));
+            update.Parameters.AddWithValue("$snapshotId", snapshotId);
+            update.Parameters.AddWithValue("$name", name);
+            update.Parameters.AddWithValue("$plain", value);
+            await update.ExecuteNonQueryAsync(ct);
+        }
+
+        using (var metadata = conn.CreateCommand())
+        {
+            metadata.Transaction = tx;
+            metadata.CommandText = "INSERT INTO StoreMetadata (Key, Value) VALUES ($key, $value) ON CONFLICT(Key) DO UPDATE SET Value = excluded.Value;";
+            metadata.Parameters.AddWithValue("$key", ValueProtectionMetadataKey);
+            metadata.Parameters.AddWithValue("$value", ValueProtectionVersion);
+            await metadata.ExecuteNonQueryAsync(ct);
+        }
+
+        await tx.CommitAsync(ct);
+    }
+
+    private string UnprotectStoredValue(string value) =>
+        _valueProtector.IsProtected(value) ? _valueProtector.Unprotect(value) : value;
 
     public async Task<EnvironmentSnapshot?> SaveIfChangedAsync(
         EnvironmentSnapshot snapshot,
@@ -119,7 +214,7 @@ public sealed class SqliteHistoryStore
                 insertSnap.Parameters.AddWithValue("$capturedAt", snapshot.CapturedAtUtc.UtcDateTime.ToString("O"));
                 insertSnap.Parameters.AddWithValue("$scope", (int)snapshot.Scope);
                 insertSnap.Parameters.AddWithValue("$trigger", snapshot.Trigger);
-                insertSnap.Parameters.AddWithValue("$hash", snapshot.ContentHash);
+                insertSnap.Parameters.AddWithValue("$hash", _valueProtector.Protect(snapshot.ContentHash));
                 insertSnap.Parameters.AddWithValue("$summary", summary);
 
                 newId = (long)(await insertSnap.ExecuteScalarAsync(ct))!;
@@ -135,7 +230,7 @@ public sealed class SqliteHistoryStore
                     """;
                 insertVar.Parameters.AddWithValue("$snapshotId", newId);
                 insertVar.Parameters.AddWithValue("$name", v.Name);
-                insertVar.Parameters.AddWithValue("$rawValue", v.RawValue);
+                insertVar.Parameters.AddWithValue("$rawValue", _valueProtector.Protect(v.RawValue));
                 insertVar.Parameters.AddWithValue("$valueKind", (int)v.ValueKind);
                 await insertVar.ExecuteNonQueryAsync(ct);
             }
@@ -188,7 +283,7 @@ public sealed class SqliteHistoryStore
                     DateTimeOffset.Parse(reader.GetString(1)),
                     (EnvironmentScope)reader.GetInt32(2),
                     reader.GetString(3),
-                    reader.GetString(4),
+                    UnprotectStoredValue(reader.GetString(4)),
                     reader.GetString(5)));
             }
         }
@@ -232,7 +327,7 @@ public sealed class SqliteHistoryStore
         var id = reader.GetInt64(0);
         var capturedAt = DateTimeOffset.Parse(reader.GetString(1));
         var trigger = reader.GetString(3);
-        var hash = reader.GetString(4);
+        var hash = UnprotectStoredValue(reader.GetString(4));
         var summary = reader.GetString(5);
         await reader.CloseAsync();
 
@@ -240,7 +335,7 @@ public sealed class SqliteHistoryStore
         return new EnvironmentSnapshot(id, capturedAt, scope, trigger, hash, vars, summary);
     }
 
-    private static async Task<EnvironmentSnapshot?> GetLatestInternalAsync(
+    private async Task<EnvironmentSnapshot?> GetLatestInternalAsync(
         SqliteConnection conn,
         EnvironmentScope scope,
         CancellationToken ct)
@@ -264,7 +359,7 @@ public sealed class SqliteHistoryStore
         var id = reader.GetInt64(0);
         var capturedAt = DateTimeOffset.Parse(reader.GetString(1));
         var trigger = reader.GetString(3);
-        var hash = reader.GetString(4);
+        var hash = UnprotectStoredValue(reader.GetString(4));
         var summary = reader.GetString(5);
         await reader.CloseAsync();
 
@@ -272,7 +367,7 @@ public sealed class SqliteHistoryStore
         return new EnvironmentSnapshot(id, capturedAt, scope, trigger, hash, vars, summary);
     }
 
-    private static async Task<IReadOnlyList<EnvironmentVariableEntry>> GetVariablesForSnapshotAsync(
+    private async Task<IReadOnlyList<EnvironmentVariableEntry>> GetVariablesForSnapshotAsync(
         SqliteConnection conn,
         long snapshotId,
         CancellationToken ct)
@@ -292,7 +387,7 @@ public sealed class SqliteHistoryStore
         {
             list.Add(new EnvironmentVariableEntry(
                 reader.GetString(0),
-                reader.GetString(1),
+                UnprotectStoredValue(reader.GetString(1)),
                 (RegistryValueKindType)reader.GetInt32(2)));
         }
         return list;

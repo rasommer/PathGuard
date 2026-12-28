@@ -52,3 +52,34 @@ public class PathDiffEngineTests
             });
     }
 }
+
+public class SensitiveVariablePolicyTests
+{
+    [Theory]
+    [InlineData("API_TOKEN")]
+    [InlineData("CLIENT_SECRET")]
+    [InlineData("NVIDIA_API_KEY")]
+    [InlineData("USER_PASSWORD")]
+    [InlineData("PASSWORD_HINT")]
+    public void IsSensitive_RecognizesCredentialVariableNames(string name)
+    {
+        Assert.True(SensitiveVariablePolicy.IsSensitive(name));
+    }
+
+    [Theory]
+    [InlineData("PATH")]
+    [InlineData("JAVA_HOME")]
+    [InlineData("MONKEY")]
+    public void IsSensitive_DoesNotMarkOrdinaryNames(string name)
+    {
+        Assert.False(SensitiveVariablePolicy.IsSensitive(name));
+    }
+
+    [Fact]
+    public void MaskValue_HidesSecretsUnlessExplicitlyRevealed()
+    {
+        Assert.Equal("[oculto]", SensitiveVariablePolicy.MaskValue("API_TOKEN", "secret-value", revealSensitiveValues: false));
+        Assert.Equal("secret-value", SensitiveVariablePolicy.MaskValue("API_TOKEN", "secret-value", revealSensitiveValues: true));
+        Assert.Equal("C:\\Tools", SensitiveVariablePolicy.MaskValue("PATH", "C:\\Tools", revealSensitiveValues: false));
+    }
+}

@@ -45,15 +45,26 @@
                     </ScrollViewer>
                 </TabItem>
                 <TabItem Header="Variáveis">
-                    <DataGrid x:Name="VariablesGrid" AutoGenerateColumns="False" IsReadOnly="True"
-                              SelectionMode="Extended" SelectionUnit="FullRow"
-                              SelectionChanged="VariablesGrid_SelectionChanged">
-                        <DataGrid.Columns>
-                            <DataGridTextColumn Header="Nome" Binding="{Binding Name}" Width="180"/>
-                            <DataGridTextColumn Header="Tipo" Binding="{Binding ValueKind}" Width="120"/>
-                            <DataGridTextColumn Header="Valor" Binding="{Binding RawValue}" Width="*"/>
-                        </DataGrid.Columns>
-                    </DataGrid>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <CheckBox x:Name="RevealSensitiveValuesCheckBox"
+                                  Content="Exibir valores sensíveis (use com cuidado)"
+                                  Margin="8,6"
+                                  Checked="SensitiveValuesToggle_Changed"
+                                  Unchecked="SensitiveValuesToggle_Changed"/>
+                        <DataGrid x:Name="VariablesGrid" Grid.Row="1" AutoGenerateColumns="False" IsReadOnly="True"
+                                  SelectionMode="Extended" SelectionUnit="FullRow"
+                                  SelectionChanged="VariablesGrid_SelectionChanged">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Nome" Binding="{Binding Name}" Width="180"/>
+                                <DataGridTextColumn Header="Tipo" Binding="{Binding ValueKind}" Width="120"/>
+                                <DataGridTextColumn Header="Valor" Binding="{Binding DisplayValue}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
                 </TabItem>
             </TabControl>
         </Grid>

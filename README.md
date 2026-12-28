@@ -37,7 +37,9 @@ O Windows informa alterações de ambiente aos processos apenas pela mensagem `W
 
 ## Segurança
 
-Os valores restaurados são gravados diretamente no Registro do Windows. O aplicativo não envia dados para serviços externos.
+Valores de variáveis e hashes de snapshots são protegidos no banco local com DPAPI do Windows, vinculados à conta atual. Snapshots antigos em texto puro são migrados automaticamente na inicialização. Use a mesma conta do Windows para acessar e restaurar o histórico; outra conta não poderá descriptografá-lo.
+
+Valores sensíveis são ocultos na interface por padrão. A opção de exibição revela esses valores na janela até ser desmarcada. O aplicativo não envia dados para serviços externos. Valores restaurados são gravados diretamente no Registro do Windows.
 
 ## Licença
 

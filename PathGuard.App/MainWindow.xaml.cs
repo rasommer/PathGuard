@@ -8,8 +8,10 @@ namespace PathGuard.App;
 
 public partial class MainWindow : Window
 {
-    private readonly SqliteHistoryStore _store = new();
+    private readonly SqliteHistoryStore _store = new(new DpapiValueProtector());
     private readonly EnvironmentRegistryService _registry = new();
+    private readonly List<VariableDisplayItem> _variableRows = [];
+    private SnapshotDiff? _selectedDiff;
 
     public MainWindow()
     {
@@ -23,7 +25,14 @@ public partial class MainWindow : Window
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
-        await RefreshAsync();
+        try
+        {
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Erro ao carregar histórico protegido", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private async void CaptureButton_Click(object sender, RoutedEventArgs e)
@@ -68,7 +77,8 @@ public partial class MainWindow : Window
         }
 
         var selectedVariables = VariablesGrid.SelectedItems
-            .Cast<EnvironmentVariableEntry>()
+            .Cast<VariableDisplayItem>()
+            .Select(item => item.Entry)
             .ToArray();
         var variableNames = string.Join(Environment.NewLine, selectedVariables.Select(v => v.Name));
         var answer = MessageBox.Show(
@@ -106,6 +116,21 @@ public partial class MainWindow : Window
         RestoreButton.IsEnabled = VariablesGrid.SelectedItems.Count > 0;
     }
 
+    private void SensitiveValuesToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        var revealValues = RevealSensitiveValuesCheckBox.IsChecked == true;
+        foreach (var row in _variableRows)
+        {
+            row.ShowSensitiveValue = revealValues;
+        }
+        VariablesGrid.Items.Refresh();
+
+        if (_selectedDiff is not null)
+        {
+            DiffText.Text = BuildDiffText(_selectedDiff, revealValues);
+        }
+    }
+
     private async void ScopeCombo_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if (IsLoaded)
@@ -122,12 +147,15 @@ public partial class MainWindow : Window
         }
 
         VariablesGrid.UnselectAll();
-        VariablesGrid.ItemsSource = snapshot.Variables;
+        _variableRows.Clear();
+        var revealValues = RevealSensitiveValuesCheckBox.IsChecked == true;
+        _variableRows.AddRange(snapshot.Variables.Select(variable => new VariableDisplayItem(variable, revealValues)));
+        VariablesGrid.ItemsSource = _variableRows;
         RestoreButton.IsEnabled = false;
 
         var previous = await _store.GetPreviousSnapshotAsync(snapshot.Scope, snapshot.Id);
-        var diff = SnapshotComparator.Compare(previous, snapshot);
-        DiffText.Text = BuildDiffText(diff);
+        _selectedDiff = SnapshotComparator.Compare(previous, snapshot);
+        DiffText.Text = BuildDiffText(_selectedDiff, revealValues);
     }
 
     private async Task RefreshAsync()
@@ -144,12 +172,14 @@ public partial class MainWindow : Window
         else
         {
             VariablesGrid.ItemsSource = null;
+            _variableRows.Clear();
+            _selectedDiff = null;
             RestoreButton.IsEnabled = false;
             DiffText.Text = "Nenhum snapshot ainda.";
         }
     }
 
-    private static string BuildDiffText(SnapshotDiff diff)
+    private static string BuildDiffText(SnapshotDiff diff, bool revealSensitiveValues)
     {
         var sb = new StringBuilder();
 
@@ -196,15 +226,33 @@ public partial class MainWindow : Window
                 sb.Append(marker).Append(' ').Append(change.Name).AppendLine();
                 if (change.OldValue is not null)
                 {
-                    sb.Append("  antes: ").AppendLine(change.OldValue);
+                    sb.Append("  antes: ").AppendLine(FormatVariableValue(change.Name, change.OldValue, revealSensitiveValues));
                 }
                 if (change.NewValue is not null)
                 {
-                    sb.Append("  agora: ").AppendLine(change.NewValue);
+                    sb.Append("  agora: ").AppendLine(FormatVariableValue(change.Name, change.NewValue, revealSensitiveValues));
                 }
             }
         }
 
         return sb.ToString();
+    }
+
+    private static string FormatVariableValue(string name, string value, bool revealSensitiveValues) =>
+        SensitiveVariablePolicy.MaskValue(name, value, revealSensitiveValues);
+
+    private sealed class VariableDisplayItem
+    {
+        public EnvironmentVariableEntry Entry { get; }
+        public string Name => Entry.Name;
+        public RegistryValueKindType ValueKind => Entry.ValueKind;
+        public string DisplayValue => SensitiveVariablePolicy.MaskValue(Entry.Name, Entry.RawValue, ShowSensitiveValue);
+        public bool ShowSensitiveValue { get; set; }
+
+        public VariableDisplayItem(EnvironmentVariableEntry entry, bool showSensitiveValue)
+        {
+            Entry = entry;
+            ShowSensitiveValue = showSensitiveValue;
+        }
     }
 }
