@@ -1,0 +1,196 @@
+﻿using System.Text;
+using System.Windows;
+using PathGuard.Core.Models;
+using PathGuard.Core.Services;
+using PathGuard.Core.Storage;
+
+namespace PathGuard.App;
+
+public partial class MainWindow : Window
+{
+    private readonly SqliteHistoryStore _store = new();
+    private readonly EnvironmentRegistryService _registry = new();
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        Loaded += MainWindow_Loaded;
+    }
+
+    private EnvironmentScope SelectedScope => ScopeCombo.SelectedIndex == 1
+        ? EnvironmentScope.Machine
+        : EnvironmentScope.User;
+
+    private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        await RefreshAsync();
+    }
+
+    private async void CaptureButton_Click(object sender, RoutedEventArgs e)
+    {
+        CaptureButton.IsEnabled = false;
+        try
+        {
+            await _store.InitializeAsync();
+            var variables = await Task.Run(() => _registry.Capture(SelectedScope));
+            var snapshot = new EnvironmentSnapshot(
+                Id: 0,
+                CapturedAtUtc: DateTimeOffset.UtcNow,
+                Scope: SelectedScope,
+                Trigger: "Manual",
+                ContentHash: SnapshotComparator.ComputeContentHash(SelectedScope, variables),
+                Variables: variables);
+
+            var saved = await _store.SaveIfChangedAsync(snapshot);
+            StatusText.Text = saved is null
+                ? "Nenhuma alteração desde o último snapshot."
+                : "Snapshot criado com sucesso.";
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = ex.Message;
+            MessageBox.Show(this, ex.Message, "Erro ao capturar", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            CaptureButton.IsEnabled = true;
+        }
+    }
+
+    private async void RestoreButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (SnapshotsList.SelectedItem is not EnvironmentSnapshot snapshot)
+        {
+            MessageBox.Show(this, "Selecione um snapshot para restaurar.", "PathGuard", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var answer = MessageBox.Show(
+            this,
+            $"Restaurar as variáveis de ambiente do {snapshot.Scope} para o estado de {snapshot.CapturedAtUtc.LocalDateTime:dd/MM/yyyy HH:mm:ss}?\n\nO Windows pode precisar ser reiniciado ou as aplicações abertas precisam ser reiniciadas.",
+            "Confirmar restauração",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+
+        if (answer != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        RestoreButton.IsEnabled = false;
+        try
+        {
+            await Task.Run(() => _registry.Restore(snapshot.Scope, snapshot.Variables));
+            StatusText.Text = "Snapshot restaurado com sucesso.";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = ex.Message;
+            MessageBox.Show(this, ex.Message, "Erro ao restaurar", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            RestoreButton.IsEnabled = true;
+        }
+    }
+
+    private async void ScopeCombo_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (IsLoaded)
+        {
+            await RefreshAsync();
+        }
+    }
+
+    private async void SnapshotsList_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (SnapshotsList.SelectedItem is not EnvironmentSnapshot snapshot)
+        {
+            return;
+        }
+
+        VariablesGrid.ItemsSource = snapshot.Variables;
+
+        var previous = await _store.GetPreviousSnapshotAsync(snapshot.Scope, snapshot.Id);
+        var diff = SnapshotComparator.Compare(previous, snapshot);
+        DiffText.Text = BuildDiffText(diff);
+    }
+
+    private async Task RefreshAsync()
+    {
+        await _store.InitializeAsync();
+        var snapshots = await _store.GetSnapshotsAsync(SelectedScope, limit: 200);
+        SnapshotsList.ItemsSource = snapshots;
+        StatusText.Text = $"{snapshots.Count} snapshot(s) para {SelectedScope}.";
+
+        if (snapshots.Count > 0)
+        {
+            SnapshotsList.SelectedIndex = 0;
+        }
+        else
+        {
+            VariablesGrid.ItemsSource = null;
+            DiffText.Text = "Nenhum snapshot ainda.";
+        }
+    }
+
+    private static string BuildDiffText(SnapshotDiff diff)
+    {
+        var sb = new StringBuilder();
+
+        if (diff.PathChanges.Count == 0)
+        {
+            sb.AppendLine("PATH: sem alterações.");
+        }
+        else
+        {
+            sb.AppendLine("PATH:");
+            foreach (var change in diff.PathChanges.Where(c => c.Kind != PathEntryDiffKind.Unchanged))
+            {
+                var marker = change.Kind switch
+                {
+                    PathEntryDiffKind.Added => "+",
+                    PathEntryDiffKind.Removed => "-",
+                    PathEntryDiffKind.Moved => "~",
+                    _ => " "
+                };
+                sb.Append(marker).Append(' ').AppendLine(change.RawEntry);
+                if (change.Kind == PathEntryDiffKind.Moved)
+                {
+                    sb.AppendLine($"  índice {change.OldIndex} → {change.NewIndex}");
+                }
+            }
+        }
+
+        if (diff.VariableChanges.Count == 0)
+        {
+            sb.AppendLine("\nVariáveis: sem alterações.");
+        }
+        else
+        {
+            sb.AppendLine("\nVariáveis:");
+            foreach (var change in diff.VariableChanges)
+            {
+                var marker = change.Kind switch
+                {
+                    VariableChangeKind.Added => "+",
+                    VariableChangeKind.Removed => "-",
+                    VariableChangeKind.Modified => "~",
+                    _ => " "
+                };
+                sb.Append(marker).Append(' ').Append(change.Name).AppendLine();
+                if (change.OldValue is not null)
+                {
+                    sb.Append("  antes: ").AppendLine(change.OldValue);
+                }
+                if (change.NewValue is not null)
+                {
+                    sb.Append("  agora: ").AppendLine(change.NewValue);
+                }
+            }
+        }
+
+        return sb.ToString();
+    }
+}
