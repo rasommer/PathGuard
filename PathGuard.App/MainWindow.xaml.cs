@@ -31,14 +31,15 @@ public partial class MainWindow : Window
         CaptureButton.IsEnabled = false;
         try
         {
+            var scope = SelectedScope;
             await _store.InitializeAsync();
-            var variables = await Task.Run(() => _registry.Capture(SelectedScope));
+            var variables = await Task.Run(() => _registry.Capture(scope));
             var snapshot = new EnvironmentSnapshot(
                 Id: 0,
                 CapturedAtUtc: DateTimeOffset.UtcNow,
-                Scope: SelectedScope,
+                Scope: scope,
                 Trigger: "Manual",
-                ContentHash: SnapshotComparator.ComputeContentHash(SelectedScope, variables),
+                ContentHash: SnapshotComparator.ComputeContentHash(scope, variables),
                 Variables: variables);
 
             var saved = await _store.SaveIfChangedAsync(snapshot);
