@@ -81,5 +81,7 @@ public class SensitiveVariablePolicyTests
         Assert.Equal("[oculto]", SensitiveVariablePolicy.MaskValue("API_TOKEN", "secret-value", revealSensitiveValues: false));
         Assert.Equal("secret-value", SensitiveVariablePolicy.MaskValue("API_TOKEN", "secret-value", revealSensitiveValues: true));
         Assert.Equal("C:\\Tools", SensitiveVariablePolicy.MaskValue("PATH", "C:\\Tools", revealSensitiveValues: false));
+        Assert.Equal("[oculto]", SensitiveVariablePolicy.MaskValue("DATABASE_URL", "postgres://user:password123@db.example/app", revealSensitiveValues: false));
+        Assert.Equal("[oculto]", SensitiveVariablePolicy.MaskValue("DB_CONNECTION", "Server=db;Uid=app;Pwd=password123;", revealSensitiveValues: false));
     }
 }

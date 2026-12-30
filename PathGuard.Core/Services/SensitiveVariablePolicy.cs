@@ -1,7 +1,15 @@
+using System.Text.RegularExpressions;
+
 namespace PathGuard.Core.Services;
 
-public static class SensitiveVariablePolicy
+public static partial class SensitiveVariablePolicy
 {
+    [GeneratedRegex(@"(?i)://[^/\s:@]+:[^/\s@]+@")]
+    private static partial Regex UrlCredentialsPattern();
+
+    [GeneratedRegex(@"(?i)(?:password|pwd|pass)\s*=\s*[^;,\s]+")]
+    private static partial Regex ConnectionStringPasswordPattern();
+
     public static bool IsSensitive(string variableName)
     {
         ArgumentNullException.ThrowIfNull(variableName);
@@ -16,5 +24,13 @@ public static class SensitiveVariablePolicy
     }
 
     public static string MaskValue(string variableName, string value, bool revealSensitiveValues) =>
-        IsSensitive(variableName) && !revealSensitiveValues ? "[oculto]" : value;
+        !revealSensitiveValues && (IsSensitive(variableName) || ContainsEmbeddedCredentials(value))
+            ? "[oculto]"
+            : value;
+
+    public static bool ContainsEmbeddedCredentials(string value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        return UrlCredentialsPattern().IsMatch(value) || ConnectionStringPasswordPattern().IsMatch(value);
+    }
 }

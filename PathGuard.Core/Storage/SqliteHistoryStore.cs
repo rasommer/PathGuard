@@ -182,16 +182,31 @@ public sealed class SqliteHistoryStore
     private string UnprotectStoredValue(string value) =>
         _valueProtector.IsProtected(value) ? _valueProtector.Unprotect(value) : value;
 
-    public async Task<EnvironmentSnapshot?> SaveIfChangedAsync(
+    public Task<EnvironmentSnapshot?> SaveIfChangedAsync(
+        EnvironmentSnapshot snapshot,
+        CancellationToken ct = default) =>
+        SaveSnapshotCoreAsync(snapshot, forceSave: false, ct);
+
+    public async Task<EnvironmentSnapshot> SaveSnapshotAsync(
         EnvironmentSnapshot snapshot,
         CancellationToken ct = default)
+    {
+        var saved = await SaveSnapshotCoreAsync(snapshot, forceSave: true, ct);
+        return saved ?? throw new InvalidOperationException("The requested snapshot was not saved.");
+    }
+
+    private async Task<EnvironmentSnapshot?> SaveSnapshotCoreAsync(
+        EnvironmentSnapshot snapshot,
+        bool forceSave,
+        CancellationToken ct)
     {
         await _writeLock.WaitAsync(ct);
         try
         {
             await using var conn = await OpenConnectionAsync(ct);
             var latest = await GetLatestInternalAsync(conn, snapshot.Scope, ct);
-            if (latest is not null && string.Equals(latest.ContentHash, snapshot.ContentHash, StringComparison.Ordinal))
+            if (!forceSave && latest is not null &&
+                string.Equals(latest.ContentHash, snapshot.ContentHash, StringComparison.Ordinal))
             {
                 return null;
             }

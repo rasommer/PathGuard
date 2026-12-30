@@ -45,12 +45,22 @@ public sealed class EnvironmentRegistryService
             .ToArray();
     }
 
-    public void RestoreSelected(EnvironmentScope scope, IReadOnlyCollection<EnvironmentVariableEntry> selectedVariables)
+    public void ApplySelection(
+        EnvironmentScope scope,
+        IReadOnlyCollection<EnvironmentVariableEntry> variablesToRestore,
+        IReadOnlyCollection<string> variableNamesToRemove)
     {
-        ArgumentNullException.ThrowIfNull(selectedVariables);
-        if (selectedVariables.Count == 0)
+        ArgumentNullException.ThrowIfNull(variablesToRestore);
+        ArgumentNullException.ThrowIfNull(variableNamesToRemove);
+        if (variablesToRestore.Count == 0 && variableNamesToRemove.Count == 0)
         {
-            throw new ArgumentException("Selecione ao menos uma variável para restaurar.", nameof(selectedVariables));
+            throw new ArgumentException("Selecione ao menos uma variável para aplicar.");
+        }
+
+        var restoreNames = new HashSet<string>(variablesToRestore.Select(variable => variable.Name), StringComparer.OrdinalIgnoreCase);
+        if (variableNamesToRemove.Any(restoreNames.Contains))
+        {
+            throw new ArgumentException("Uma variável não pode ser restaurada e removida na mesma operação.");
         }
 
         using var key = scope == EnvironmentScope.User
@@ -59,21 +69,34 @@ public sealed class EnvironmentRegistryService
 
         if (key is null)
         {
-            throw new InvalidOperationException("Não foi possível abrir a chave para restauração. Para variáveis da máquina, execute o PathGuard como administrador.");
+            throw new InvalidOperationException("Não foi possível abrir a chave para alteração. Para variáveis da máquina, execute o PathGuard como administrador.");
         }
 
-        foreach (var variable in selectedVariables)
+        foreach (var variableName in variableNamesToRemove)
         {
-            var kind = variable.ValueKind switch
-            {
-                RegistryValueKindType.String => RegistryValueKind.String,
-                RegistryValueKindType.ExpandString => RegistryValueKind.ExpandString,
-                _ => RegistryValueKind.String
-            };
-            key.SetValue(variable.Name, variable.RawValue, kind);
+            key.DeleteValue(variableName, throwOnMissingValue: false);
+        }
+
+        foreach (var variable in variablesToRestore)
+        {
+            SetVariable(key, variable);
         }
 
         BroadcastEnvironmentChange();
+    }
+
+    internal static void SetVariable(RegistryKey key, EnvironmentVariableEntry variable)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(variable);
+
+        var kind = variable.ValueKind switch
+        {
+            RegistryValueKindType.String => RegistryValueKind.String,
+            RegistryValueKindType.ExpandString => RegistryValueKind.ExpandString,
+            _ => RegistryValueKind.String
+        };
+        key.SetValue(variable.Name, variable.RawValue, kind);
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]

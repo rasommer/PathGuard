@@ -27,6 +27,8 @@ public sealed record EnvironmentSnapshot(
     IReadOnlyList<EnvironmentVariableEntry> Variables,
     string Summary = "")
 {
+    public string ScopeDisplayName => Scope == EnvironmentScope.User ? "Usuário" : "Máquina";
+
     public EnvironmentVariableEntry? GetPathEntry() =>
         Variables.FirstOrDefault(v => string.Equals(v.Name, "PATH", StringComparison.OrdinalIgnoreCase));
 
